@@ -1,0 +1,85 @@
+{
+  "id": "hispajav",
+  "name": "HispaJAV",
+  "version": "1.0.0",
+  "apiVersion": 20,
+  "entry": "plugin.js",
+  "description": "JAV subtitulado al español de hispajav.com (+18). Resolve rápido vía kino-resolver (VOE, Filemoon/Byse).",
+  "author": "Hotaru Yume",
+  "creator": "hotaruyume",
+  "homepage": "https://hispajav.com",
+  "icon": "icon.png",
+  "browser": true,
+  "hosts": [
+    "hispajav.com",
+    "www.hispajav.com",
+    "*.hispajav.com",
+    "i0.wp.com",
+    "*.wp.com",
+    "voe.sx",
+    "*.voe.sx",
+    "voe-network.com",
+    "*.voe-network.com",
+    "filemoon.sx",
+    "*.filemoon.sx",
+    "filemoon.art",
+    "*.filemoon.art",
+    "filemoon.to",
+    "*.filemoon.to",
+    "filemoon.lat",
+    "bysedikamoum.com",
+    "*.bysedikamoum.com",
+    "byse.io",
+    "*.byse.io",
+    "upn.one",
+    "*.upn.one",
+    "streamwish.to",
+    "*.streamwish.to"
+  ],
+  "streamHosts": "any",
+  "fetchHosts": "any",
+  "capabilities": [
+    "search",
+    "home",
+    "browse",
+    "resolve"
+  ],
+  "categories": [
+    "adult"
+  ],
+  "color": "#662682",
+  "recommends": [
+    "xuper-plugin/kino-plugin-kino-resolver"
+  ],
+  "settings": [
+    {
+      "key": "preferServer",
+      "label": "Servidor preferido",
+      "type": "select",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "Automático" },
+        { "value": "voe", "label": "Preferir VOE" },
+        { "value": "filemoon", "label": "Preferir Filemoon/Byse" }
+      ]
+    },
+    {
+      "key": "streamCache",
+      "label": "Caché de streams",
+      "type": "toggle",
+      "default": true
+    },
+    {
+      "key": "streamCacheTtl",
+      "label": "TTL caché (minutos)",
+      "type": "select",
+      "default": "30",
+      "options": [
+        { "value": "15", "label": "15 min" },
+        { "value": "30", "label": "30 min" },
+        { "value": "60", "label": "60 min" },
+        { "value": "120", "label": "2 h" }
+      ]
+    }
+  ]
+}
