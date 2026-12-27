@@ -1,14 +1,14 @@
 /// <reference path="./kino.d.ts" />
 
 /**
- * HispaJAV for Kino v1.0.0
+ * HispaJAV for Kino v1.0.1
  * JAV subtitulado al español — https://hispajav.com/
  *
- * - WordPress (Blocksy): listados por entry-title + wp-post-image
- * - Embeds: iframe → /jinguji/?BASE64  (base64 de host/path sin https://)
- * - Servidores habituales: VOE, Filemoon/Byse (y UPN en algunos)
- * - Resolve: kino-resolver primero (rápido); fallback local / browser.capture
- * - CF: kino.fetch + reintento suave; el sitio exige browser en algunos edges
+ * Fixes 1.0.1:
+ * - Carátulas: la imagen está DESPUÉS del entry-title (ct-media-container + data-src)
+ * - Resolve: browser.capture lee cap.media[0] (no cap.url); match m3u8/mp4
+ * - Hosts VOE mirrors (byselapuix, goofy-banana, …)
+ * - Extracción local VOE/Filemoon más amplia sin depender solo de kino-resolver
  *
  * Solo +18.
  */
@@ -125,19 +125,19 @@ async function bajarTexto(url, opts) {
   } catch (_) {
     text = "";
   }
-  // CF interstitial
   if (
     text &&
     (text.indexOf("cf-browser-verification") >= 0 ||
       text.indexOf("Just a moment") >= 0 ||
       text.indexOf("Espere mientras se verifica") >= 0 ||
-      text.indexOf("Please wait while your request") >= 0)
+      text.indexOf("Please wait while your request") >= 0 ||
+      text.indexOf("Un momento") >= 0)
   ) {
     if (opts.allowBrowser !== false && kino.browser && kino.browser.fetch) {
       try {
         const br = await kino.browser.fetch(url, {
           headers: headers(opts.headers),
-          timeoutMs: Math.max(timeoutMs, 20000),
+          timeoutMs: Math.max(timeoutMs, 22000),
         });
         if (br && br.ok) {
           try {
@@ -168,7 +168,8 @@ async function bajarTextoSuave(url, opts) {
 // ---------------- caché streams ----------------
 
 function streamCacheEnabled() {
-  return cfg("streamCache", true) !== false && cfg("streamCache", true) !== "false";
+  const v = cfg("streamCache", true);
+  return v !== false && v !== "false" && v !== 0 && v !== "0";
 }
 
 function streamCacheTtlSec() {
@@ -224,35 +225,67 @@ function streamFromCache(hit) {
   };
 }
 
-// ---------------- parse listados ----------------
+// ---------------- parse listados / posters ----------------
 
 function esPostContenido(slug, title) {
   const s = String(slug || "").toLowerCase();
   const t = String(title || "").toLowerCase();
-  // excluir páginas estáticas / artículos de blog sin código JAV
   if (
-    /^(acerca-de|contribuciones|comisiones|que-es-ltx|contacto|privacy|aviso)/.test(
+    /^(acerca-de|contribuciones|comisiones|que-es-ltx|contacto|privacy|aviso|feed)/.test(
       s
     )
   )
     return false;
   if (/que-es-ltx|contribuciones|comisiones|acerca-de/.test(s)) return false;
-  // preferir códigos tipo XXX-123 o LTX / sub-espanol
   if (/[a-z]{2,6}-\d{2,4}/i.test(s) || /sub-espanol|ltx|sin-censura/.test(s))
     return true;
   if (/[a-z]{2,6}-\d{2,4}/i.test(t)) return true;
-  // clips cortos en /categorias/videos/
   if (s.length > 8 && !/page\/\d+/.test(s)) return true;
   return false;
 }
 
 function limpiarPoster(url) {
   if (!url) return undefined;
-  url = absUrl(url.replace(/&amp;/g, "&"));
-  // quitar size query de wp.com si molesta
-  url = url.replace(/\?fit=\d+%2C\d+&ssl=1/, "?ssl=1");
-  url = url.replace(/[?&]w=\d+/, "");
+  url = String(url)
+    .replace(/&amp;/g, "&")
+    .replace(/&#038;/g, "&")
+    .trim();
+  // ignorar placeholders lazy-load
+  if (
+    !url ||
+    url.indexOf("data:image") === 0 ||
+    /svg\+xml|placeholder|blank\.(gif|png)/i.test(url)
+  ) {
+    return undefined;
+  }
+  url = absUrl(url);
+  // preferir tamaño legible en Jetpack/wp.com
+  if (/i0\.wp\.com|wp\.com/.test(url)) {
+    url = url.replace(/\?(.*)$/, "");
+    url = url + "?w=640&ssl=1";
+  }
   return url;
+}
+
+/** Busca la mejor URL de imagen en un trozo de HTML (data-src > src). */
+function posterEnTrozo(chunk) {
+  if (!chunk) return undefined;
+  const patterns = [
+    /data-src="(https?:\/\/[^"]+wp-content\/uploads\/[^"]+\.(?:jpg|jpeg|png|webp)[^"]*)"/i,
+    /data-src="(https?:\/\/i0\.wp\.com\/[^"]+\.(?:jpg|jpeg|png|webp)[^"]*)"/i,
+    /data-srcset="(https?:\/\/[^"\s,]+wp-content\/uploads\/[^"\s,]+\.(?:jpg|jpeg|png|webp)[^"\s,]*)/i,
+    /srcset="(https?:\/\/[^"\s,]+wp-content\/uploads\/[^"\s,]+\.(?:jpg|jpeg|png|webp)[^"\s,]*)/i,
+    /src="(https?:\/\/[^"]+wp-content\/uploads\/[^"]+\.(?:jpg|jpeg|png|webp)[^"]*)"/i,
+    /src="(https?:\/\/i0\.wp\.com\/[^"]+\.(?:jpg|jpeg|png|webp)[^"]*)"/i,
+  ];
+  for (let i = 0; i < patterns.length; i++) {
+    const m = chunk.match(patterns[i]);
+    if (m) {
+      const p = limpiarPoster(m[1]);
+      if (p) return p;
+    }
+  }
+  return undefined;
 }
 
 function parseListing(html) {
@@ -263,59 +296,76 @@ function parseListing(html) {
   function push(slug, title, poster) {
     slug = String(slug || "")
       .replace(/^\/+|\/+$/g, "")
-      .split("?")[0];
-    if (!slug || seen[slug]) return;
+      .split("?")[0]
+      .split("#")[0];
+    if (!slug || seen[slug]) {
+      // si ya existe y ahora tenemos poster, actualizar
+      if (seen[slug] && poster) {
+        for (let i = 0; i < items.length; i++) {
+          if (items[i].id === slug && !items[i].poster) {
+            items[i].poster = limpiarPoster(poster);
+            items[i].backdrop = items[i].poster;
+          }
+        }
+      }
+      return;
+    }
     if (!esPostContenido(slug, title)) return;
     seen[slug] = 1;
     let t = decodeEntities(stripTags(title || ""));
     if (!t || t.length < 2) t = slug.replace(/-/g, " ");
     t = recortar(t, 180);
+    const art = limpiarPoster(poster);
     items.push({
       id: slug,
       ref: slug,
       title: t,
       kind: "movie",
-      poster: limpiarPoster(poster),
+      poster: art,
+      backdrop: art,
       adult: true,
     });
   }
 
-  // 1) entry-title + link
+  // Blocksy: <h2 class="entry-title"><a href=".../slug/">Title</a></h2>
+  // seguido de <a class="ct-media-container"...><img data-src="...">
   const titleRe =
     /class="entry-title"[^>]*>\s*<a\s+href="(?:https?:\/\/(?:www\.)?hispajav\.com)?\/([^"\/?#]+)\/?"[^>]*>([\s\S]*?)<\/a>/gi;
   let m;
   while ((m = titleRe.exec(html)) !== null) {
     const slug = m[1];
     const title = m[2];
-    const around = html.slice(Math.max(0, m.index - 1200), m.index + 400);
-    let poster;
-    const imgM =
-      around.match(
-        /(?:data-src|src)="(https?:\/\/(?:i0\.wp\.com\/)?hispajav\.com\/wp-content\/uploads\/[^"]+\.(?:jpg|jpeg|png|webp)[^"]*)"/i
-      ) ||
-      around.match(
-        /(?:data-src|src)="(https?:\/\/i0\.wp\.com\/[^"]+hispajav[^"]+\.(?:jpg|jpeg|png|webp)[^"]*)"/i
-      );
-    if (imgM) poster = imgM[1];
+    // La imagen está DESPUÉS del título en el card
+    const after = html.slice(m.index, m.index + 2500);
+    const before = html.slice(Math.max(0, m.index - 400), m.index);
+    let poster = posterEnTrozo(after) || posterEnTrozo(before);
     push(slug, title, poster);
   }
 
-  // 2) media container links (por si el título no matchea)
+  // Media container (mismo post, refuerzo de poster)
   const mediaRe =
-    /class="ct-media-container[^"]*"[^>]*href="(?:https?:\/\/(?:www\.)?hispajav\.com)?\/([^"\/?#]+)\/?"[^>]*(?:aria-label="([^"]*)")?/gi;
+    /class="ct-media-container[^"]*"[^>]*href="(?:https?:\/\/(?:www\.)?hispajav\.com)?\/([^"\/?#]+)\/?"[^>]*(?:aria-label="([^"]*)")?[^>]*>/gi;
   while ((m = mediaRe.exec(html)) !== null) {
     const slug = m[1];
-    if (seen[slug]) continue;
-    const around = html.slice(m.index, m.index + 900);
-    let poster;
-    const imgM = around.match(
-      /(?:data-src|src)="(https?:\/\/[^"]+wp-content\/uploads\/[^"]+\.(?:jpg|jpeg|png|webp)[^"]*)"/i
-    );
-    if (imgM) poster = imgM[1];
+    const around = html.slice(m.index, m.index + 1200);
+    const poster = posterEnTrozo(around);
     push(slug, m[2] || slug, poster);
   }
 
-  // 3) fallback: cualquier enlace a post con código
+  // article completo como fallback
+  if (items.length === 0) {
+    const artRe =
+      /<article[^>]*class="[^"]*entry-card[^"]*"[^>]*>([\s\S]*?)<\/article>/gi;
+    while ((m = artRe.exec(html)) !== null) {
+      const card = m[1];
+      const tm = card.match(
+        /href="(?:https?:\/\/(?:www\.)?hispajav\.com)?\/([^"\/?#]+)\/?"[^>]*>([^<]{3,})/
+      );
+      if (!tm) continue;
+      push(tm[1], tm[2], posterEnTrozo(card));
+    }
+  }
+
   if (items.length === 0) {
     const anyRe =
       /href="(?:https?:\/\/(?:www\.)?hispajav\.com)?\/([a-z0-9][a-z0-9-]{6,})\/?"/gi;
@@ -334,7 +384,6 @@ function pageUrl(path, page) {
     path = HOST + path;
   }
   if (!page || page <= 1) return path;
-  // WordPress pretty: /path/page/N/  o  /page/N/
   const clean = path.replace(/\/page\/\d+\/?$/, "").replace(/\/$/, "");
   return clean + "/page/" + page + "/";
 }
@@ -345,10 +394,7 @@ const RE_MP4_O_M3U8 = /\.(m3u8|mp4)(\?|$)/i;
 
 function b64Decode(s) {
   try {
-    // atob puede no estar; fallback manual
-    if (typeof atob === "function") {
-      return atob(s);
-    }
+    if (typeof atob === "function") return atob(s);
   } catch (_) {}
   const chars =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=";
@@ -359,8 +405,7 @@ function b64Decode(s) {
     let bc = 0, bs, buffer, idx = 0;
     (buffer = str.charAt(idx++));
     ~buffer &&
-    ((bs = bc % 4 ? bs * 64 + buffer : buffer),
-    bc++ % 4)
+    ((bs = bc % 4 ? bs * 64 + buffer : buffer), bc++ % 4)
       ? (output += String.fromCharCode(255 & (bs >> ((-2 * bc) & 6))))
       : 0
   ) {
@@ -386,7 +431,8 @@ function decodeJinguji(payload) {
 
 function etiquetaServidor(url) {
   const h = hostDe(url);
-  if (/voe/i.test(h)) return "VOE";
+  if (/voe|byselapuix|goofy-banana|jilliadesigns|reputationsheriff/i.test(h))
+    return "VOE";
   if (/filemoon|byse|moonembed|bysedikamoum/i.test(h)) return "Filemoon";
   if (/streamwish|strwish|hlswish|awish|hanerix|filelions/i.test(h))
     return "StreamWish";
@@ -400,12 +446,12 @@ function scoreServidor(url) {
   const prefer = String(cfg("preferServer", "auto") || "auto").toLowerCase();
   const h = hostDe(url);
   let base = 10;
-  if (/voe/i.test(h)) base = 40;
+  if (/voe|byselapuix|goofy-banana|jilliadesigns/i.test(h)) base = 40;
   else if (/filemoon|byse|moon/i.test(h)) base = 35;
   else if (/streamwish|strwish|hlswish/i.test(h)) base = 25;
   else if (/upn/i.test(h)) base = 20;
   else if (/dood/i.test(h)) base = 15;
-  if (prefer === "voe" && /voe/i.test(h)) base += 50;
+  if (prefer === "voe" && /voe|byselapuix|goofy-banana/i.test(h)) base += 50;
   if (prefer === "filemoon" && /filemoon|byse|moon/i.test(h)) base += 50;
   return base;
 }
@@ -419,8 +465,8 @@ function extraerEmbeds(html) {
     if (!url || !/^https?:\/\//i.test(url)) return;
     const key = url.split("?")[0].toLowerCase();
     if (seen[key]) return;
-    // saltar anuncios
-    if (/a-ads\.com|doubleclick|googlesyndication|adserver/i.test(url)) return;
+    if (/a-ads\.com|doubleclick|googlesyndication|adserver|facebook|twitter/i.test(url))
+      return;
     seen[key] = 1;
     out.push({
       url: url,
@@ -429,7 +475,6 @@ function extraerEmbeds(html) {
     });
   }
 
-  // iframe data-src / src a jinguji
   const jingujiRe =
     /(?:data-src|src)=["'](?:https?:\/\/(?:www\.)?hispajav\.com)?\/jinguji\/\?([A-Za-z0-9+/=_-]+)["']/gi;
   let m;
@@ -438,14 +483,12 @@ function extraerEmbeds(html) {
     if (decoded) add(decoded);
   }
 
-  // links directos a hosters conocidos en el HTML
   const hostRe =
-    /(?:href|src|data-src)=["'](https?:\/\/(?:[^"'\/]+\.)?(?:voe\.sx|voe-network\.com|filemoon\.(?:sx|art|to|lat|me)|bysedikamoum\.com|byse\.io|streamwish\.(?:to|com)|strwish\.com|hlswish\.com|upn\.one|dood\.(?:to|watch|so)|ds2play\.com)\/[^"']+)["']/gi;
+    /(?:href|src|data-src)=["'](https?:\/\/(?:[^"'\/]+\.)?(?:voe\.sx|voe-network\.com|byselapuix\.com|goofy-banana\.com|jilliadesigns\.com|filemoon\.(?:sx|art|to|lat|me)|bysedikamoum\.com|byse\.io|streamwish\.(?:to|com)|strwish\.com|hlswish\.com|upn\.one|dood\.(?:to|watch|so)|ds2play\.com)\/[^"']+)["']/gi;
   while ((m = hostRe.exec(html)) !== null) {
     add(m[1]);
   }
 
-  // a veces el payload va en texto plano base64 cerca de "jinguji"
   const looseRe = /jinguji\/\?([A-Za-z0-9+/=]{12,})/gi;
   while ((m = looseRe.exec(html)) !== null) {
     const decoded = decodeJinguji(m[1]);
@@ -486,20 +529,124 @@ async function resolverConKino(url, referer) {
   return null;
 }
 
+function limpiarUrlStream(u) {
+  if (!u) return null;
+  let final = String(u)
+    .replace(/\\u0026/g, "&")
+    .replace(/\\\//g, "/")
+    .replace(/\\"/g, '"')
+    .replace(/&amp;/g, "&")
+    .trim();
+  if (final.indexOf("//") === 0) final = "https:" + final;
+  if (!/^https?:\/\//i.test(final)) return null;
+  // descartar trackers / previews
+  if (/\/thumb|preview|sprite|vtt|subtitle/i.test(final) && !/\.m3u8|\.mp4/i.test(final))
+    return null;
+  return final;
+}
+
 async function extraerDePaginaEmbed(url, html) {
   if (!html) return null;
-  // m3u8 / mp4 directos
-  let m =
-    html.match(/["'](https?:\/\/[^"']+\.m3u8[^"']*)["']/i) ||
-    html.match(/file\s*:\s*["'](https?:\/\/[^"']+)["']/i) ||
-    html.match(/sources?\s*:\s*\[\s*\{\s*file\s*:\s*["'](https?:\/\/[^"']+)["']/i);
-  if (m) return m[1].replace(/\\u0026/g, "&").replace(/\\\//g, "/");
+  const h = hostDe(url);
 
-  // VOE a veces usa window.location / sources JSON
-  m = html.match(/["'](https?:\/\/[^"']+\/(?:master|playlist|index)[^"']*\.m3u8[^"']*)["']/i);
-  if (m) return m[1].replace(/\\\//g, "/");
+  // VOE y mirrors: a menudo script con sources / hk- / m3u8
+  const patterns = [
+    /["'](https?:\/\/[^"']+\.m3u8[^"']*)["']/i,
+    /["'](https?:\/\/[^"']+\.mp4[^"']*)["']/i,
+    /(?:file|src|source|url)\s*:\s*["'](https?:\/\/[^"']+\.(?:m3u8|mp4)[^"']*)["']/i,
+    /sources?\s*:\s*\[\s*\{\s*(?:file|src)\s*:\s*["'](https?:\/\/[^"']+)["']/i,
+    /["'](https?:\/\/[^"']+\/(?:master|playlist|index|hls)[^"']*\.m3u8[^"']*)["']/i,
+    // VOE a veces codifica en base64 dentro de prompText / hk
+    /(?:hk|promptText|node)\s*[:=]\s*["']([A-Za-z0-9+/=]{30,})["']/i,
+  ];
+
+  for (let i = 0; i < patterns.length; i++) {
+    const m = html.match(patterns[i]);
+    if (!m) continue;
+    // último patrón es base64 potencial
+    if (i === patterns.length - 1 && !/^https?:/i.test(m[1])) {
+      try {
+        const dec = b64Decode(m[1]);
+        if (dec && /https?:\/\/.+\.(m3u8|mp4)/i.test(dec)) {
+          const um = dec.match(/https?:\/\/[^\s"'<>]+/i);
+          if (um) {
+            const c = limpiarUrlStream(um[0]);
+            if (c) return c;
+          }
+        }
+      } catch (_) {}
+      continue;
+    }
+    const c = limpiarUrlStream(m[1]);
+    if (c && RE_MP4_O_M3U8.test(c)) return c;
+    if (c && /\/hls\/|master|playlist/i.test(c)) return c;
+  }
+
+  // Filemoon / packed eval — buscar m3u8 tras unpack ligero
+  if (/filemoon|byse|moon/i.test(h) || /eval\(function\(p,a,c,k,e/.test(html)) {
+    const all = html.match(/https?:\\?\/\\?\/[^"'\\\s]+\\.m3u8[^"'\\\s]*/gi);
+    if (all) {
+      for (let j = 0; j < all.length; j++) {
+        const c = limpiarUrlStream(all[j].replace(/\\+/g, ""));
+        if (c) return c;
+      }
+    }
+  }
 
   return null;
+}
+
+/** browser.capture → stream (API real de Kino: cap.media[]). */
+async function capturarStream(url, referer) {
+  if (!kino.browser || typeof kino.browser.capture !== "function") return null;
+  try {
+    const cap = await kino.browser.capture(url, {
+      timeoutMs: 16000,
+      match: "\\.m3u8|master\\.txt|/hls/|\\.mp4|playlist",
+      autoplay: true,
+      headers: {
+        Referer: referer || HOST + "/",
+        "User-Agent": UA,
+      },
+    });
+    if (!cap) return null;
+
+    // Formato correcto: cap.media[0]
+    const media = cap.media || [];
+    let best =
+      media.find(function (x) {
+        return x && x.url && /\.m3u8|master\.txt|\/hls\//i.test(x.url);
+      }) ||
+      media.find(function (x) {
+        return x && x.url && /\.mp4/i.test(x.url);
+      }) ||
+      media[0];
+
+    // compat por si alguna build expone cap.url
+    if ((!best || !best.url) && cap.url) {
+      best = { url: cap.url, mime: cap.mime, headers: cap.headers };
+    }
+    if (!best || !best.url) return null;
+
+    const streamUrl = limpiarUrlStream(best.url);
+    if (!streamUrl) return null;
+
+    return {
+      url: streamUrl,
+      mime:
+        best.mime ||
+        (/\.m3u8|master\.txt|\/hls\//i.test(streamUrl)
+          ? "application/x-mpegURL"
+          : "video/mp4"),
+      headers: Object.assign(
+        { Referer: originDe(url), "User-Agent": UA },
+        best.headers || {}
+      ),
+    };
+  } catch (e) {
+    log("browser.capture", String(e && e.message ? e.message : e));
+    return null;
+  }
 }
 
 async function resolverEmbed(entrada, referer, opts) {
@@ -516,58 +663,37 @@ async function resolverEmbed(entrada, referer, opts) {
     };
   }
 
-  // 1) kino-resolver (VOE altcha, Filemoon, …)
+  // 1) kino-resolver si está declarado
   const viaResolver = await resolverConKino(url, referer);
   if (viaResolver) {
     viaResolver.label = entrada.label || etiquetaServidor(url);
     return viaResolver;
   }
 
-  // 2) HTML del embed + extracción simple
+  // 2) HTML del embed + extracción
   const html = await bajarTextoSuave(url, {
     headers: { Referer: referer || HOST + "/" },
-    timeoutMs: 7000,
+    timeoutMs: 8000,
     allowBrowser: false,
   });
   if (html) {
     const directa = await extraerDePaginaEmbed(url, html);
     if (directa) {
-      let final = directa.replace(/\\\//g, "/").replace(/&amp;/g, "&");
-      if (final.indexOf("//") === 0) final = "https:" + final;
       return {
-        url: final,
-        mime: /\.m3u8/i.test(final) ? "application/x-mpegURL" : "video/mp4",
+        url: directa,
+        mime: /\.m3u8/i.test(directa) ? "application/x-mpegURL" : "video/mp4",
         headers: { Referer: originDe(url), "User-Agent": UA },
         label: entrada.label || etiquetaServidor(url),
       };
     }
   }
 
-  // 3) browser.capture como último recurso
-  if (allowBrowser && kino.browser && typeof kino.browser.capture === "function") {
-    try {
-      const cap = await kino.browser.capture(url, {
-        referer: referer || HOST + "/",
-        timeoutMs: 12000,
-        media: true,
-      });
-      if (cap && cap.url) {
-        return {
-          url: cap.url,
-          mime:
-            cap.mime ||
-            (/\.m3u8/i.test(cap.url)
-              ? "application/x-mpegURL"
-              : "video/mp4"),
-          headers: Object.assign(
-            { Referer: originDe(url), "User-Agent": UA },
-            cap.headers || {}
-          ),
-          label: entrada.label || etiquetaServidor(url),
-        };
-      }
-    } catch (e) {
-      log("browser.capture", String(e && e.message ? e.message : e));
+  // 3) browser.capture
+  if (allowBrowser) {
+    const cap = await capturarStream(url, referer);
+    if (cap && cap.url) {
+      cap.label = entrada.label || etiquetaServidor(url);
+      return cap;
     }
   }
 
@@ -577,7 +703,6 @@ async function resolverEmbed(entrada, referer, opts) {
 async function metaDePagina(html, slug) {
   let title = "";
   let poster = "";
-  let overview = "";
 
   let m =
     html.match(/<meta\s+property="og:title"\s+content="([^"]+)"/i) ||
@@ -587,32 +712,17 @@ async function metaDePagina(html, slug) {
 
   m =
     html.match(/<meta\s+property="og:image"\s+content="([^"]+)"/i) ||
-    html.match(
-      /(?:data-src|src)="(https?:\/\/[^"]+wp-content\/uploads\/[^"]+\.(?:jpg|jpeg|png|webp)[^"]*)"/i
-    );
+    null;
   if (m) poster = limpiarPoster(m[1]);
-
-  m = html.match(
-    /<meta\s+property="og:description"\s+content="([^"]+)"/i
-  );
-  if (m) overview = decodeEntities(m[1]);
-
-  // código / actriz desde ficha
-  const ficha = {};
-  const fichaBlock = html.match(
-    /Ficha del Lanzamiento[\s\S]{0,2500}/i
-  );
-  if (fichaBlock) {
-    const codeM = fichaBlock[0].match(/\*\*Código:\*\*\s*([A-Z0-9-]+)/i);
-    if (codeM) ficha.code = codeM[1];
-    const actM = fichaBlock[0].match(/\*\*Actriz:\*\*\s*([^\n*<]+)/i);
-    if (actM) ficha.actress = decodeEntities(stripTags(actM[1]));
-  }
+  if (!poster) poster = posterEnTrozo(html);
 
   if (!title) title = slug.replace(/-/g, " ");
-  title = recortar(title.replace(/\s*[|•].*$/, "").replace(/\s*[-–].*HispaJAV.*$/i, ""), 180);
+  title = recortar(
+    title.replace(/\s*[|•].*$/, "").replace(/\s*[-–].*HispaJAV.*$/i, ""),
+    180
+  );
 
-  return { title, poster, overview, ficha };
+  return { title, poster };
 }
 
 // ---------------- API Kino ----------------
@@ -676,7 +786,6 @@ export async function home() {
     if (row) rows.push(row);
   }
 
-  // si etiqueta no existe, no pasa nada
   return rows;
 }
 
@@ -713,7 +822,6 @@ export async function browse(ref, cursor) {
 export async function resolve(ref) {
   await null;
   let slug = String(ref || "").trim();
-  // permitir URL completa o "slug|idx"
   let indice = -1;
   if (slug.indexOf("|") >= 0) {
     const parts = slug.split("|");
@@ -734,14 +842,11 @@ export async function resolve(ref) {
     if (cached && cached.url) return cached;
   }
 
-  const pageUrlFull = HOST + "/" + encodeURIComponent(slug).replace(/%2F/gi, "/") + "/";
-  // encodeURIComponent de slug entero puede romper; slug ya es path segment
   const pageHref = HOST + "/" + slug + "/";
   const html = await bajarTexto(pageHref, { timeoutMs: 18000 });
 
   const embeds = extraerEmbeds(html);
   if (!embeds.length) {
-    // puede ser artículo sin video
     throw kino.error("unavailable", "sin embeds de video", {
       userMessage:
         "Este título no tiene visionado online disponible (solo descarga o aún no subieron el embed).",
@@ -753,7 +858,8 @@ export async function resolve(ref) {
 
   async function conAlternativas(stream, elegidoIdx) {
     if (!stream) return null;
-    stream.label = stream.label || embeds[elegidoIdx] && embeds[elegidoIdx].label;
+    stream.label =
+      stream.label || (embeds[elegidoIdx] && embeds[elegidoIdx].label);
     if (meta.poster) stream.poster = meta.poster;
     const alternativas = [];
     for (let j = 0; j < embeds.length && alternativas.length < 6; j++) {
@@ -768,7 +874,6 @@ export async function resolve(ref) {
     return stream;
   }
 
-  // índice concreto (alternativa)
   if (indice >= 0) {
     const elegida = embeds[indice];
     if (!elegida) {
@@ -785,7 +890,7 @@ export async function resolve(ref) {
     return conAlternativas(stream, indice);
   }
 
-  // Rápido: hasta 3 embeds sin browser.capture
+  // Rápido: HTML local / resolver, sin capture
   const maxRapido = Math.min(embeds.length, 3);
   for (let i = 0; i < maxRapido; i++) {
     let stream = null;
@@ -798,8 +903,8 @@ export async function resolve(ref) {
     if (stream && stream.url) return conAlternativas(stream, i);
   }
 
-  // Lento: 1–2 con browser
-  const maxLento = Math.min(embeds.length, 2);
+  // Capture (VOE mirrors suelen necesitarlo si no hay kino-resolver)
+  const maxLento = Math.min(embeds.length, 3);
   for (let i = 0; i < maxLento; i++) {
     let stream = null;
     try {
@@ -813,6 +918,6 @@ export async function resolve(ref) {
 
   throw kino.error("unavailable", "ningún servidor respondió", {
     userMessage:
-      "No se pudo obtener el stream. Instala/actualiza kino-resolver o reintenta más tarde.",
+      "No se pudo obtener el stream. Instala el plugin kino-resolver (recomendado para VOE) o reintenta más tarde.",
   });
 }
