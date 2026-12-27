@@ -1,15 +1,12 @@
 /// <reference path="./kino.d.ts" />
 
 /**
- * HispaJAV for Kino v1.0.1
+ * HispaJAV for Kino v1.0.2
  * JAV subtitulado al español — https://hispajav.com/
  *
- * Fixes 1.0.1:
- * - Carátulas: la imagen está DESPUÉS del entry-title (ct-media-container + data-src)
- * - Resolve: browser.capture lee cap.media[0] (no cap.url); match m3u8/mp4
- * - Hosts VOE mirrors (byselapuix, goofy-banana, …)
- * - Extracción local VOE/Filemoon más amplia sin depender solo de kino-resolver
- *
+ * v1.0.2: quita fila “Sin censura” vacía (deja LTX); VOE elige HLS real y
+ *   descarta el vídeo corto de prueba; un solo embed por familia de servidor.
+ * v1.0.1: carátulas data-src, capture media[], mirrors VOE.
  * Solo +18.
  */
 
@@ -456,21 +453,31 @@ function scoreServidor(url) {
   return base;
 }
 
-function extraerEmbeds(html) {
-  const out = [];
-  const seen = {};
-  if (!html) return out;
+function familiaServidor(url) {
+  const lab = etiquetaServidor(url);
+  if (lab === "VOE") return "voe";
+  if (lab === "Filemoon") return "filemoon";
+  if (lab === "StreamWish") return "streamwish";
+  if (lab === "Dood") return "dood";
+  if (lab === "UPN") return "upn";
+  return hostDe(url) || "other";
+}
 
-  function add(url, label) {
+function extraerEmbeds(html) {
+  const raw = [];
+  const seenUrl = {};
+  if (!html) return raw;
+
+  function add(url) {
     if (!url || !/^https?:\/\//i.test(url)) return;
     const key = url.split("?")[0].toLowerCase();
-    if (seen[key]) return;
+    if (seenUrl[key]) return;
     if (/a-ads\.com|doubleclick|googlesyndication|adserver|facebook|twitter/i.test(url))
       return;
-    seen[key] = 1;
-    out.push({
+    seenUrl[key] = 1;
+    raw.push({
       url: url,
-      label: label || etiquetaServidor(url),
+      label: etiquetaServidor(url),
       score: scoreServidor(url),
     });
   }
@@ -495,9 +502,19 @@ function extraerEmbeds(html) {
     if (decoded) add(decoded);
   }
 
-  out.sort(function (a, b) {
+  raw.sort(function (a, b) {
     return (b.score || 0) - (a.score || 0);
   });
+
+  // Un solo servidor por familia (evita dos VOE: prueba + real en alternativas)
+  const out = [];
+  const seenFam = {};
+  for (let i = 0; i < raw.length; i++) {
+    const fam = familiaServidor(raw[i].url);
+    if (seenFam[fam]) continue;
+    seenFam[fam] = 1;
+    out.push(raw[i]);
+  }
   return out;
 }
 
@@ -539,10 +556,69 @@ function limpiarUrlStream(u) {
     .trim();
   if (final.indexOf("//") === 0) final = "https:" + final;
   if (!/^https?:\/\//i.test(final)) return null;
-  // descartar trackers / previews
-  if (/\/thumb|preview|sprite|vtt|subtitle/i.test(final) && !/\.m3u8|\.mp4/i.test(final))
+  // descartar trackers / previews no-stream
+  if (/\/thumb|sprite|vtt|subtitle/i.test(final) && !/\.m3u8|\.mp4/i.test(final))
     return null;
   return final;
+}
+
+/**
+ * VOE (y mirrors) a menudo sirven un MP4/HLS corto de prueba además del master real.
+ * Descartamos previews/ads/demo; preferimos delivery-node / voe-network / master.m3u8.
+ */
+function esStreamPrueba(url) {
+  if (!url) return true;
+  const u = String(url).toLowerCase();
+  if (
+    /preview|trailer|sample|demo|test[_-]?video|prueba|intro[_-]?clip|pre[_-]?roll|bumper|promo[_-]?only/i.test(
+      u
+    )
+  )
+    return true;
+  // MP4 sueltos de dominios publicitarios / CDN de prueba habituales en VOE
+  if (/\.mp4(\?|$)/i.test(u) && /\/(ads?|promo|intro|test|sample|short)\//i.test(u))
+    return true;
+  // clips muy típicos de VOE intro (nombres cortos en path)
+  if (/\.mp4(\?|$)/i.test(u) && /voe|banana|byselapuix|jilliadesigns/i.test(u)) {
+    // el vídeo real de VOE casi siempre es HLS (m3u8), no mp4 directo
+    return true;
+  }
+  return false;
+}
+
+function puntuacionStream(url) {
+  if (!url || esStreamPrueba(url)) return -1000;
+  const u = String(url).toLowerCase();
+  let s = 0;
+  if (/\.m3u8|master\.txt|\/hls\//i.test(u)) s += 50;
+  if (/voe-network\.net|delivery-node/i.test(u)) s += 40;
+  if (/master\.m3u8|index-v1|urlset\/master/i.test(u)) s += 30;
+  if (/\.mp4(\?|$)/i.test(u)) s -= 20;
+  return s;
+}
+
+/** Elige el mejor media de una lista (capture / extractor), sin el clip de prueba. */
+function elegirMejorMedia(lista) {
+  if (!lista || !lista.length) return null;
+  const candidatos = [];
+  for (let i = 0; i < lista.length; i++) {
+    const it = lista[i];
+    if (!it) continue;
+    const url = limpiarUrlStream(it.url || it);
+    if (!url) continue;
+    if (esStreamPrueba(url)) continue;
+    candidatos.push({
+      url: url,
+      mime: it.mime,
+      headers: it.headers,
+      score: puntuacionStream(url),
+    });
+  }
+  if (!candidatos.length) return null;
+  candidatos.sort(function (a, b) {
+    return b.score - a.score;
+  });
+  return candidatos[0];
 }
 
 async function extraerDePaginaEmbed(url, html) {
@@ -596,13 +672,14 @@ async function extraerDePaginaEmbed(url, html) {
   return null;
 }
 
-/** browser.capture → stream (API real de Kino: cap.media[]). */
+/** browser.capture → stream real (omite clip de prueba VOE). */
 async function capturarStream(url, referer) {
   if (!kino.browser || typeof kino.browser.capture !== "function") return null;
   try {
     const cap = await kino.browser.capture(url, {
-      timeoutMs: 16000,
-      match: "\\.m3u8|master\\.txt|/hls/|\\.mp4|playlist",
+      timeoutMs: 18000,
+      // priorizar HLS; el mp4 corto de prueba de VOE se filtra después
+      match: "\\.m3u8|master\\.txt|/hls/|urlset|index-v1|\\.mp4|playlist",
       autoplay: true,
       headers: {
         Referer: referer || HOST + "/",
@@ -611,31 +688,20 @@ async function capturarStream(url, referer) {
     });
     if (!cap) return null;
 
-    // Formato correcto: cap.media[0]
-    const media = cap.media || [];
-    let best =
-      media.find(function (x) {
-        return x && x.url && /\.m3u8|master\.txt|\/hls\//i.test(x.url);
-      }) ||
-      media.find(function (x) {
-        return x && x.url && /\.mp4/i.test(x.url);
-      }) ||
-      media[0];
+    const media = (cap.media || []).slice();
+    if (cap.url) media.push({ url: cap.url, mime: cap.mime, headers: cap.headers });
 
-    // compat por si alguna build expone cap.url
-    if ((!best || !best.url) && cap.url) {
-      best = { url: cap.url, mime: cap.mime, headers: cap.headers };
+    const best = elegirMejorMedia(media);
+    if (!best || !best.url) {
+      log("browser.capture: solo streams de prueba o vacío");
+      return null;
     }
-    if (!best || !best.url) return null;
-
-    const streamUrl = limpiarUrlStream(best.url);
-    if (!streamUrl) return null;
 
     return {
-      url: streamUrl,
+      url: best.url,
       mime:
         best.mime ||
-        (/\.m3u8|master\.txt|\/hls\//i.test(streamUrl)
+        (/\.m3u8|master\.txt|\/hls\//i.test(best.url)
           ? "application/x-mpegURL"
           : "video/mp4"),
       headers: Object.assign(
@@ -665,12 +731,12 @@ async function resolverEmbed(entrada, referer, opts) {
 
   // 1) kino-resolver si está declarado
   const viaResolver = await resolverConKino(url, referer);
-  if (viaResolver) {
+  if (viaResolver && viaResolver.url && !esStreamPrueba(viaResolver.url)) {
     viaResolver.label = entrada.label || etiquetaServidor(url);
     return viaResolver;
   }
 
-  // 2) HTML del embed + extracción
+  // 2) HTML del embed + extracción (ignora clip de prueba)
   const html = await bajarTextoSuave(url, {
     headers: { Referer: referer || HOST + "/" },
     timeoutMs: 8000,
@@ -678,7 +744,7 @@ async function resolverEmbed(entrada, referer, opts) {
   });
   if (html) {
     const directa = await extraerDePaginaEmbed(url, html);
-    if (directa) {
+    if (directa && !esStreamPrueba(directa)) {
       return {
         url: directa,
         mime: /\.m3u8/i.test(directa) ? "application/x-mpegURL" : "video/mp4",
@@ -778,7 +844,6 @@ export async function home() {
     ["/categorias/sub-espanol/", "lanzamientos", "Lanzamientos Sub Español"],
     ["/categorias/videos/", "videos", "Videos / Clips"],
     ["/etiqueta/ltx/", "ltx", "Sin censura (LTX)"],
-    ["/etiqueta/sin-censura/", "uncensored", "Sin censura"],
   ];
 
   for (let i = 0; i < specs.length; i++) {
