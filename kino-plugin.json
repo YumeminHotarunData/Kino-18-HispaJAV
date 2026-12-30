@@ -1,10 +1,10 @@
 {
   "id": "hispajav",
   "name": "HispaJAV",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "apiVersion": 20,
   "entry": "plugin.js",
-  "description": "JAV subtitulado al español de hispajav.com (+18). LTX, VOE sin clip de prueba, Filemoon; kino-resolver si está.",
+  "description": "JAV subtitulado al español (hispajav.com, +18). Pantalla con categorías, etiquetas y búsqueda; VOE/Filemoon.",
   "author": "Hotaru Yume",
   "creator": "hotaruyume",
   "homepage": "https://hispajav.com",
@@ -53,7 +53,8 @@
     "search",
     "home",
     "browse",
-    "resolve"
+    "resolve",
+    "screen"
   ],
   "categories": [
     "adult"
@@ -113,5 +114,20 @@
         }
       ]
     }
-  ]
+  ],
+  "screen": {
+    "label": "HispaJAV",
+    "labelEn": "HispaJAV",
+    "icon": "movie",
+    "menuOpens": "both",
+    "opensFrom": [
+      "menu",
+      "settings"
+    ],
+    "settingsButton": {
+      "label": "Abrir catálogo",
+      "labelEn": "Open catalog"
+    },
+    "adult": true
+  }
 }
