@@ -1,10 +1,10 @@
 {
   "id": "hispajav",
   "name": "HispaJAV",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "apiVersion": 20,
   "entry": "plugin.js",
-  "description": "JAV subtitulado al español (hispajav.com, +18). Pantalla con categorías, etiquetas y búsqueda; VOE/Filemoon.",
+  "description": "JAV subtitulado al español (hispajav.com, +18). Pantalla con pestañas, rieles y etiquetas (UI móvil/TV).",
   "author": "Hotaru Yume",
   "creator": "hotaruyume",
   "homepage": "https://hispajav.com",

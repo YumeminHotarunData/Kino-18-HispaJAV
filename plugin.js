@@ -1,7 +1,7 @@
 /// <reference path="./kino.d.ts" />
 
 /**
- * HispaJAV for Kino v1.0.4
+ * HispaJAV for Kino v1.0.5
  * JAV subtitulado al español — https://hispajav.com/
  *
  * v1.0.2: quita fila “Sin censura” vacía (deja LTX); VOE elige HLS real y
@@ -987,480 +987,687 @@ export async function resolve(ref) {
   });
 }
 
+
 // ==================== Pantalla (apiVersion 14+) ====================
-// Catálogo con búsqueda, categorías y filtros por etiqueta (como la web).
+// UI estilo AnimeAV1: pestañas, rieles en Inicio, FAB búsqueda (móvil), barra TV.
 
-const SCREEN_CATS = [
-  { id: "recientes", label: "Recientes", labelEn: "Latest", path: "/" },
-  {
-    id: "lanzamientos",
-    label: "Lanzamientos",
-    labelEn: "Releases",
-    path: "/categorias/sub-espanol/",
-  },
-  { id: "videos", label: "Videos", labelEn: "Videos", path: "/categorias/videos/" },
-  { id: "ltx", label: "LTX (sin censura)", labelEn: "LTX (uncensored)", path: "/etiqueta/ltx/" },
+const SCR_TABS = [
+  { id: "inicio", label: "Inicio", labelEn: "Home" },
+  { id: "lanzamientos", label: "Lanzamientos", labelEn: "Releases" },
+  { id: "videos", label: "Videos", labelEn: "Videos" },
+  { id: "ltx", label: "LTX", labelEn: "LTX" },
+  { id: "etiquetas", label: "Etiquetas", labelEn: "Tags" },
 ];
 
-// Etiquetas frecuentes del sitio (slug → etiqueta legible)
-const SCREEN_TAGS = [
-  { id: "ltx", label: "LTX", path: "/etiqueta/ltx/" },
-  { id: "sin-censura", label: "Sin censura", path: "/etiqueta/sin-censura/" },
-  { id: "tetas-grandes", label: "Tetas grandes", path: "/etiqueta/tetas-grandes/" },
-  { id: "culos-grandes", label: "Culos grandes", path: "/etiqueta/culos-grandes/" },
-  { id: "creampie", label: "Creampie", path: "/etiqueta/creampie/" },
-  { id: "cosplay", label: "Cosplay", path: "/etiqueta/cosplay/" },
-  { id: "seduccion", label: "Seducción", path: "/etiqueta/seduccion/" },
-  { id: "pov", label: "POV", path: "/etiqueta/pov/" },
-  { id: "joi", label: "JOI", path: "/etiqueta/joi/" },
-  { id: "familia", label: "Familia", path: "/etiqueta/familia/" },
-  { id: "sumision", label: "Sumisión", path: "/etiqueta/sumision/" },
-  { id: "juguetes-sexuales", label: "Juguetes", path: "/etiqueta/juguetes-sexuales/" },
-  { id: "orgias", label: "Orgías", path: "/etiqueta/orgias/" },
-  { id: "profesora", label: "Profesora", path: "/etiqueta/profesora/" },
-  { id: "drama", label: "Drama", path: "/etiqueta/drama/" },
-  { id: "4k", label: "4K", path: "/etiqueta/4k/" },
+const SCR_PATHS = {
+  inicio: "/",
+  lanzamientos: "/categorias/sub-espanol/",
+  videos: "/categorias/videos/",
+  ltx: "/etiqueta/ltx/",
+};
+
+const SCR_TAGS = [
+  { id: "ltx", label: "LTX", path: "/etiqueta/ltx/", icon: "star" },
+  { id: "sin-censura", label: "Sin censura", path: "/etiqueta/sin-censura/", icon: "visibility" },
+  { id: "tetas-grandes", label: "Tetas grandes", path: "/etiqueta/tetas-grandes/", icon: "favorite" },
+  { id: "culos-grandes", label: "Culos grandes", path: "/etiqueta/culos-grandes/", icon: "favorite" },
+  { id: "creampie", label: "Creampie", path: "/etiqueta/creampie/", icon: "movie" },
+  { id: "cosplay", label: "Cosplay", path: "/etiqueta/cosplay/", icon: "person" },
+  { id: "seduccion", label: "Seducción", path: "/etiqueta/seduccion/", icon: "favorite" },
+  { id: "pov", label: "POV", path: "/etiqueta/pov/", icon: "visibility" },
+  { id: "joi", label: "JOI", path: "/etiqueta/joi/", icon: "headphones" },
+  { id: "familia", label: "Familia", path: "/etiqueta/familia/", icon: "home" },
+  { id: "sumision", label: "Sumisión", path: "/etiqueta/sumision/", icon: "lock" },
+  { id: "juguetes-sexuales", label: "Juguetes", path: "/etiqueta/juguetes-sexuales/", icon: "toys" },
+  { id: "orgias", label: "Orgías", path: "/etiqueta/orgias/", icon: "group" },
+  { id: "profesora", label: "Profesora", path: "/etiqueta/profesora/", icon: "school" },
+  { id: "drama", label: "Drama", path: "/etiqueta/drama/", icon: "theater_comedy" },
+  { id: "4k", label: "4K", path: "/etiqueta/4k/", icon: "hd" },
 ];
 
-function screenTitleNode(item) {
+/** Caché en memoria de la sesión de pantalla (se pierde al cerrar). */
+const scrMemo = new Map();
+
+function scrCardItem(it) {
+  return {
+    id: it.id,
+    ref: it.ref || it.id,
+    title: it.title,
+    kind: "movie",
+    poster: it.poster || undefined,
+    adult: true,
+  };
+}
+
+function scrTitleCard(it, keyPrefix) {
+  const item = scrCardItem(it);
   return {
     type: "titleCard",
-    key: "t-" + item.id,
-    id: item.id,
-    ref: item.ref || item.id,
-    kind: "movie",
-    title: item.title,
-    poster: item.poster,
+    key: (keyPrefix || "c") + "-" + item.id,
+    size: "medium",
+    item: item,
     adult: true,
-    onTap: {
-      go: {
-        title: {
-          ref: item.ref || item.id,
-          kind: "movie",
-          id: item.id,
-          title: item.title,
-          adult: true,
-        },
-      },
-    },
   };
 }
 
-function screenEmpty(lang, msg, msgEn) {
+function scrTabBar(active) {
   return {
-    type: "emptyState",
-    icon: "movie",
-    title: lang === "en" ? msgEn || msg : msg,
-    titleEn: msgEn || msg,
-  };
-}
-
-function screenError(lang, msg) {
-  return {
-    type: "errorState",
-    icon: "error",
-    title: lang === "en" ? "Could not load" : "No se pudo cargar",
-    titleEn: "Could not load",
-    body: msg || (lang === "en" ? "Try again" : "Reintenta"),
-    bodyEn: msg || "Try again",
-    action: {
-      label: lang === "en" ? "Retry" : "Reintentar",
-      labelEn: "Retry",
-      onTap: "refresh",
-    },
-  };
-}
-
-function screenBuildBody(state, lang) {
-  const children = [];
-
-  // Búsqueda
-  children.push({
-    type: "TextField",
-    key: "q",
-    kind: "search",
-    labelText: "Buscar",
-    labelTextEn: "Search",
-    hintText: "Código, actriz o título…",
-    hintTextEn: "Code, actress or title…",
-    maxLength: 80,
-    value: state.query || "",
-    onSubmitted: "search",
-    trailingIcon: "search",
-    trailingLabel: "Buscar",
-    trailingLabelEn: "Search",
-    onTrailingTap: "search",
-  });
-
-  // Categorías
-  children.push({
-    type: "Text",
-    text: "Categorías",
-    textEn: "Categories",
-    style: "label",
-    color: "muted",
-  });
-  children.push({
-    type: "Chips",
-    key: "cat",
-    multiple: false,
-    value: state.category || "recientes",
-    onChanged: "filterCat",
-    options: SCREEN_CATS.map(function (c) {
-      return { value: c.id, label: c.label, labelEn: c.labelEn };
+    type: "TabBar",
+    key: "tabs",
+    divider: false,
+    value: active || "inicio",
+    onChanged: "tab",
+    tabs: SCR_TABS.map(function (t) {
+      return { value: t.id, label: t.label, labelEn: t.labelEn };
     }),
-  });
+  };
+}
 
-  // Palabras clave / etiquetas (como en la web)
-  children.push({
-    type: "Text",
-    text: "Filtrar por etiqueta",
-    textEn: "Filter by tag",
-    style: "label",
-    color: "muted",
-  });
-  children.push({
-    type: "Chips",
-    key: "tag",
-    multiple: false,
-    value: state.tag || "none",
-    onChanged: "filterTag",
-    options: [{ value: "none", label: "Todas", labelEn: "All" }].concat(
-      SCREEN_TAGS.map(function (t) {
-        return { value: t.id, label: t.label, labelEn: t.label };
-      })
-    ),
-  });
-
-  // Título de sección actual
-  let heading = lang === "en" ? "Latest" : "Recientes";
-  if (state.mode === "search" && state.query) {
-    heading = (lang === "en" ? "Results for “" : "Resultados de «") + state.query + (lang === "en" ? "”" : "»");
-  } else if (state.tag && state.tag !== "none") {
-    const tg = SCREEN_TAGS.find(function (t) {
-      return t.id === state.tag;
-    });
-    heading = tg ? tg.label : state.tag;
-  } else if (state.category) {
-    const cg = SCREEN_CATS.find(function (c) {
-      return c.id === state.category;
-    });
-    if (cg) heading = lang === "en" ? cg.labelEn : cg.label;
-  }
-  children.push({
+function scrLogo() {
+  return {
     type: "Row",
-    mainAxisAlignment: "spaceBetween",
+    key: "logo",
+    gap: 10,
     crossAxisAlignment: "center",
     children: [
+      { type: "Icon", name: "movie", color: "primary" },
       {
         type: "Text",
-        text: heading,
-        style: "h3",
-        flex: 1,
-      },
-      {
-        type: "IconButton",
-        icon: "refresh",
-        labelText: "Actualizar",
-        labelTextEn: "Refresh",
-        onPressed: "refresh",
+        key: "logoText",
+        text: "HispaJAV",
+        textEn: "HispaJAV",
+        style: "h4",
+        bold: true,
       },
     ],
-  });
+  };
+}
 
-  if (state.loading && !(state.items && state.items.length)) {
-    children.push({
-      type: "Column",
-      gap: 12,
+function scrRail(id, title, titleEn, items, ref) {
+  if (!items || !items.length) return null;
+  const safe = String(id).replace(/[^A-Za-z0-9_-]/g, "_");
+  const children = [
+    {
+      type: "Row",
+      key: "rail-h-" + safe,
+      crossAxisAlignment: "center",
       children: [
-        { type: "Skeleton", shape: "card" },
-        { type: "Skeleton", shape: "card" },
-        { type: "Skeleton", shape: "card" },
+        {
+          type: "Text",
+          style: "h4",
+          flex: 1,
+          text: title,
+          textEn: titleEn || title,
+        },
+      ].concat(
+        ref
+          ? [
+              {
+                type: "TextButton",
+                key: "more-" + safe,
+                labelText: "Ver más",
+                labelTextEn: "See more",
+                onPressed: { go: { browse: { ref: ref, title: title } } },
+              },
+            ]
+          : []
+      ),
+    },
+    {
+      type: "SingleChildScrollView",
+      key: "rail-s-" + safe,
+      direction: "horizontal",
+      children: [
+        {
+          type: "Row",
+          gap: 12,
+          children: items.slice(0, 24).map(function (c) {
+            return scrTitleCard(c, "r-" + safe);
+          }),
+        },
       ],
-    });
-  } else if (state.error && !(state.items && state.items.length)) {
-    children.push(screenError(lang, state.error));
-  } else if (!state.items || !state.items.length) {
-    children.push(
-      screenEmpty(
-        lang,
-        "No hay títulos con estos filtros",
-        "No titles for these filters"
-      )
-    );
-  } else {
-    children.push({
-      type: "titleGrid",
-      key: "grid-" + (state.path || "home") + "-" + (state.page || 1),
-      columns: { compact: 2, medium: 3, expanded: 4 },
-      gap: { compact: 8, expanded: 12 },
-      items: state.items.map(screenTitleNode),
-      onEndReached: state.hasMore ? "more" : undefined,
-    });
-    if (state.loadingMore) {
-      children.push({
-        type: "CircularProgressIndicator",
-      });
-    } else if (state.hasMore) {
-      children.push({
-        type: "TextButton",
-        labelText: "Cargar más",
-        labelTextEn: "Load more",
-        onPressed: "more",
-      });
-    }
-  }
-
+    },
+  ];
   return {
-    type: "SingleChildScrollView",
-    key: "body-scroll",
+    type: "Column",
+    key: "rail-" + safe,
+    gap: 8,
+    children: children,
+  };
+}
+
+function scrTagTile(tag, tv) {
+  return {
+    type: "Card",
+    key: "tag-" + tag.id,
+    onTap: "openTag", arg: tag.id,
+    padding: 12,
     children: [
       {
         type: "Column",
-        padding: { compact: 12, expanded: 20 },
-        gap: 12,
-        crossAxisAlignment: "stretch",
-        children: children,
+        gap: 8,
+        crossAxisAlignment: "center",
+        children: [
+          {
+            type: "Icon",
+            name: "label",
+            color: "primary",
+          },
+          {
+            type: "Text",
+            text: tag.label,
+            textEn: tag.label,
+            style: "label",
+            textAlign: "center",
+            maxLines: 2,
+          },
+        ],
       },
     ],
   };
 }
 
-export async function screen({ state, lang, device }) {
-  const st = state || {};
-  const es = lang !== "en";
-  return {
-    type: "Scaffold",
-    appBar: {
-      type: "AppBar",
-      mergeWithKinoBar: true,
-      dense: true,
-      title: "HispaJAV",
-      titleEn: "HispaJAV",
-      leading: {
-        type: "IconButton",
-        icon: "close",
-        labelText: "Cerrar",
-        labelTextEn: "Close",
-        onPressed: { close: true },
-      },
-      actions: [
-        {
-          type: "IconButton",
-          icon: "refresh",
-          labelText: "Actualizar",
-          labelTextEn: "Refresh",
-          onPressed: "refresh",
-        },
-      ],
-    },
-    body: screenBuildBody(st, lang || "es"),
-  };
+function scrSkeletonHome() {
+  return [
+    { type: "Skeleton", shape: "card" },
+    { type: "Skeleton", shape: "line" },
+    { type: "Skeleton", shape: "card" },
+  ];
 }
 
-async function screenLoadList(path, page) {
+async function scrFetchPath(path, page) {
   const url = pageUrl(path || "/", page || 1);
   const html = await bajarTexto(url, { timeoutMs: 16000 });
-  const items = parseListing(html).slice(0, MAX_VER_MAS);
+  return parseListing(html).slice(0, MAX_VER_MAS);
+}
+
+async function scrLoadInicio() {
+  const [rec, lanz, ltx] = await Promise.all([
+    scrFetchPath("/", 1).catch(function () {
+      return [];
+    }),
+    scrFetchPath("/categorias/sub-espanol/", 1).catch(function () {
+      return [];
+    }),
+    scrFetchPath("/etiqueta/ltx/", 1).catch(function () {
+      return [];
+    }),
+  ]);
   return {
-    items: items,
-    hasMore: items.length >= 8,
+    rails: [
+      { id: "recientes", title: "Recientes", titleEn: "Latest", items: rec, ref: "home" },
+      {
+        id: "lanzamientos",
+        title: "Lanzamientos Sub Español",
+        titleEn: "Spanish Sub Releases",
+        items: lanz,
+        ref: "categorias/sub-espanol",
+      },
+      {
+        id: "ltx",
+        title: "Sin censura (LTX)",
+        titleEn: "Uncensored (LTX)",
+        items: ltx,
+        ref: "etiqueta/ltx",
+      },
+    ].filter(function (r) {
+      return r.items && r.items.length;
+    }),
   };
 }
 
-async function screenLoadSearch(query, page) {
-  const q = quitarEspacios(query);
-  if (!q) return { items: [], hasMore: false };
-  const url =
-    HOST +
-    "/?s=" +
-    encodeURIComponent(q) +
-    (page > 1 ? "&paged=" + page : "");
-  const html = await bajarTexto(url, { timeoutMs: 16000 });
-  const items = parseListing(html).slice(0, MAX_BUSQUEDA);
-  return {
-    items: items,
-    hasMore: items.length >= 10,
-  };
+async function scrLoadGrid(path) {
+  const items = await scrFetchPath(path, 1);
+  return { items: items, path: path, page: 1, hasMore: items.length >= 8 };
 }
 
-export async function screenEvent({ name, state, lang, value, arg }) {
-  const st = state || {};
-  const inputs = st.inputs || {};
+async function scrEnsure(tab, force) {
+  if (!force && scrMemo.has(tab)) return scrMemo.get(tab);
+  let data;
+  if (tab === "inicio") data = await scrLoadInicio();
+  else if (tab === "etiquetas") data = { tags: SCR_TAGS };
+  else if (SCR_PATHS[tab]) data = await scrLoadGrid(SCR_PATHS[tab]);
+  else if (String(tab).indexOf("tag:") === 0) {
+    const id = String(tab).slice(4);
+    const tg = SCR_TAGS.find(function (t) {
+      return t.id === id;
+    });
+    if (!tg) throw new Error("etiqueta desconocida");
+    data = await scrLoadGrid(tg.path);
+    data.tag = tg;
+  } else data = await scrLoadInicio();
+  scrMemo.set(tab, data);
+  return data;
+}
 
-  async function loadAndPatch(patch) {
-    const mode = patch.mode != null ? patch.mode : st.mode || "browse";
-    const path = patch.path != null ? patch.path : st.path || "/";
-    const query = patch.query != null ? patch.query : st.query || "";
-    const page = patch.page != null ? patch.page : 1;
-    const append = !!patch.append;
+function scrSearchAction() {
+  // Abre la búsqueda nativa de Kino limitada a este plugin
+  return { go: { search: { q: "" } } };
+}
 
+function scrBuildBody(tab, data, st, lang, tv) {
+  const body = [];
+  const failed = !!(st.failed && st.failed[tab]);
+
+  if (!data && failed) {
+    body.push({
+      type: "errorState",
+      icon: "error",
+      title: lang === "en" ? "Could not load" : "No se pudo cargar",
+      titleEn: "Could not load",
+      body: lang === "en" ? "Check your connection and retry." : "Revisa la conexión e inténtalo de nuevo.",
+      bodyEn: "Check your connection and retry.",
+      action: {
+        label: lang === "en" ? "Retry" : "Reintentar",
+        labelEn: "Retry",
+        onTap: "retry",
+      },
+    });
+    return body;
+  }
+
+  if (!data) {
+    return scrSkeletonHome();
+  }
+
+  if (tab === "inicio" && data.rails) {
+    for (let i = 0; i < data.rails.length; i++) {
+      const r = data.rails[i];
+      const node = scrRail(r.id, r.title, r.titleEn, r.items, r.ref);
+      if (node) body.push(node);
+    }
+    if (!body.length) {
+      body.push({
+        type: "emptyState",
+        icon: "movie",
+        title: lang === "en" ? "No titles yet" : "Sin títulos por ahora",
+        titleEn: "No titles yet",
+      });
+    }
+    return body;
+  }
+
+  if (tab === "etiquetas") {
+    body.push({
+      type: "Text",
+      text: "Elige una etiqueta",
+      textEn: "Pick a tag",
+      style: "h4",
+    });
+    body.push({
+      type: "Text",
+      text: "Filtros como en hispajav.com",
+      textEn: "Filters like on hispajav.com",
+      style: "caption",
+      color: "muted",
+    });
+    const tiles = (data.tags || SCR_TAGS).map(function (t) {
+      return {
+        type: "Card",
+        key: "tag-" + t.id,
+        span: { compact: 6, medium: 4, expanded: 3 },
+        onTap: "openTag", arg: t.id,
+        padding: { compact: 12, expanded: 16 },
+        children: [
+          {
+            type: "Column",
+            gap: 6,
+            crossAxisAlignment: "center",
+            children: [
+              { type: "Icon", name: "filter_list", color: "primary" },
+              {
+                type: "Text",
+                text: t.label,
+                textEn: t.label,
+                style: "label",
+                textAlign: "center",
+                maxLines: 2,
+              },
+            ],
+          },
+        ],
+      };
+    });
+    body.push({
+      type: "Row",
+      key: "tag-grid",
+      wrap: true,
+      gap: 10,
+      children: tiles,
+    });
+    return body;
+  }
+
+  // Grid de categoría o etiqueta
+  const items = data.items || [];
+  const heading =
+    data.tag && data.tag.label
+      ? data.tag.label
+      : (SCR_TABS.find(function (t) {
+          return t.id === tab;
+        }) || {}).label || "Catálogo";
+
+  body.push({
+    type: "Row",
+    crossAxisAlignment: "center",
+    children: [
+      { type: "Text", text: heading, style: "h4", flex: 1 },
+      {
+        type: "IconButton",
+        key: "grid-refresh",
+        icon: "refresh",
+        labelText: "Actualizar",
+        labelTextEn: "Refresh",
+        onPressed: "retry",
+      },
+    ],
+  });
+
+  if (!items.length) {
+    body.push({
+      type: "emptyState",
+      icon: "movie",
+      title: lang === "en" ? "Nothing here" : "No hay títulos",
+      titleEn: "Nothing here",
+    });
+    return body;
+  }
+
+  body.push({
+    type: "titleGrid",
+    key: "grid-" + tab + "-" + (data.page || 1),
+    columns: { compact: 2, medium: 3, expanded: 5 },
+    gap: { compact: 8, expanded: 12 },
+    items: items.map(scrCardItem),
+    onEndReached: data.hasMore ? "more" : undefined,
+  });
+
+  if (st.loadingMore) {
+    body.push({ type: "CircularProgressIndicator" });
+  } else if (data.hasMore) {
+    body.push({
+      type: "TextButton",
+      key: "load-more",
+      labelText: "Cargar más",
+      labelTextEn: "Load more",
+      onPressed: "more",
+    });
+  }
+  return body;
+}
+
+function scrView(ctx) {
+  const st = (ctx && ctx.state) || {};
+  const lang = (ctx && ctx.lang) || "es";
+  const tv = ctx && ctx.device === "tv";
+  const tab = SCR_TABS.some(function (t) {
+    return t.id === st.tab;
+  })
+    ? st.tab
+    : st.tagView
+      ? "tag:" + st.tagView
+      : "inicio";
+
+  const memoKey = st.tagView ? "tag:" + st.tagView : tab;
+  const data = scrMemo.get(memoKey) || null;
+  const body = scrBuildBody(
+    st.tagView ? "tag:" + st.tagView : tab,
+    data,
+    st,
+    lang,
+    tv
+  );
+
+  // Si estamos dentro de una etiqueta, mostrar AppBar con volver
+  const inTag = !!st.tagView;
+  const activeTab = inTag ? "etiquetas" : tab === "inicio" || SCR_PATHS[tab] || tab === "etiquetas" ? tab : "inicio";
+
+  const appBar = {
+    type: "AppBar",
+    mergeWithKinoBar: true,
+    dense: true,
+    divider: false,
+    leading: inTag
+      ? {
+          type: "IconButton",
+          key: "back",
+          icon: "arrow_back",
+          labelText: "Atrás",
+          labelTextEn: "Back",
+          tooltip: "Atrás",
+          tooltipEn: "Back",
+          onPressed: "backTag",
+        }
+      : {
+          type: "IconButton",
+          key: "close",
+          icon: "arrow_back",
+          labelText: "Cerrar",
+          labelTextEn: "Close",
+          tooltip: "Cerrar",
+          tooltipEn: "Close",
+          onPressed: { close: true },
+        },
+    actions: tv
+      ? [
+          {
+            type: "IconButton",
+            key: "searchButton",
+            icon: "search",
+            labelText: "Buscar",
+            labelTextEn: "Search",
+            tooltip: "Buscar",
+            tooltipEn: "Search",
+            onPressed: scrSearchAction(),
+          },
+          {
+            type: "IconButton",
+            key: "refreshBtn",
+            icon: "refresh",
+            labelText: "Actualizar",
+            labelTextEn: "Refresh",
+            onPressed: "retry",
+          },
+        ]
+      : [
+          {
+            type: "IconButton",
+            key: "refreshBtn",
+            icon: "refresh",
+            labelText: "Actualizar",
+            labelTextEn: "Refresh",
+            onPressed: "retry",
+          },
+        ],
+    title: tv
+      ? {
+          type: "Row",
+          key: "titleRow",
+          gap: 20,
+          crossAxisAlignment: "center",
+          children: [scrLogo(), inTag ? { type: "Text", text: "Etiquetas", style: "h4" } : scrTabBar(activeTab)],
+        }
+      : scrLogo(),
+  };
+
+  const pageChildren = [];
+  if (!tv && !inTag) {
+    pageChildren.push({
+      type: "Column",
+      key: "tabsRow",
+      padding: { compact: 0, expanded: 16 },
+      children: [scrTabBar(activeTab)],
+    });
+  }
+
+  pageChildren.push({
+    type: "SingleChildScrollView",
+    key: "browse-" + memoKey,
+    flex: 1,
+    children: [
+      {
+        type: "Column",
+        padding: { compact: 12, expanded: 24 },
+        gap: 16,
+        crossAxisAlignment: "stretch",
+        children: body,
+      },
+    ],
+  });
+
+  const root = {
+    type: "Scaffold",
+    appBar: appBar,
+    body: {
+      type: "Column",
+      key: "page",
+      children: pageChildren,
+    },
+  };
+
+  if (!tv) {
+    root.floatingActionButton = {
+      type: "FloatingActionButton",
+      key: "searchFab",
+      icon: "search",
+      tooltip: "Buscar",
+      tooltipEn: "Search",
+      onPressed: scrSearchAction(),
+    };
+  }
+
+  // Mientras carga, sondear hasta tener datos
+  if (!data && !(st.failed && st.failed[memoKey])) {
+    root.every = { ms: 400, event: "tick" };
+  }
+
+  return root;
+}
+
+export async function screen(ctx) {
+  await null;
+  return scrView(ctx && typeof ctx === "object" ? ctx : {});
+}
+
+export async function screenEvent(ev) {
+  await null;
+  const e = ev && typeof ev === "object" ? ev : {};
+  const name = e.name;
+  const st = e.state || {};
+  const lang = e.lang || "es";
+  const value = e.value;
+  const arg = e.arg;
+
+  const currentKey = st.tagView
+    ? "tag:" + st.tagView
+    : SCR_TABS.some(function (t) {
+        return t.id === st.tab;
+      })
+      ? st.tab
+      : "inicio";
+
+  if (name === "open" || name === "tick") {
+    const key = currentKey;
+    if (scrMemo.has(key)) return name === "open" ? { state: { tab: st.tab || "inicio", v: Date.now() } } : null;
+    const failed = Object.assign({}, st.failed || {});
     try {
-      let result;
-      if (mode === "search") {
-        result = await screenLoadSearch(query, page);
-      } else {
-        result = await screenLoadList(path, page);
-      }
-      const prev = append && Array.isArray(st.items) ? st.items : [];
-      const seen = {};
-      const merged = [];
-      for (let i = 0; i < prev.length; i++) {
-        if (seen[prev[i].id]) continue;
-        seen[prev[i].id] = 1;
-        merged.push(prev[i]);
-      }
-      for (let i = 0; i < result.items.length; i++) {
-        if (seen[result.items[i].id]) continue;
-        seen[result.items[i].id] = 1;
-        merged.push(result.items[i]);
-      }
+      await scrEnsure(key, false);
+      delete failed[key];
+      return { state: { failed: failed, tab: st.tab || "inicio", v: Date.now() } };
+    } catch (err) {
+      failed[key] = true;
+      log("screen load", key, String(err && err.message ? err.message : err));
       return {
-        state: {
-          loading: false,
-          loadingMore: false,
-          error: null,
-          items: merged,
-          hasMore: result.hasMore,
-          page: page,
-          mode: mode,
-          path: path,
-          query: query,
-          category: patch.category != null ? patch.category : st.category || "recientes",
-          tag: patch.tag != null ? patch.tag : st.tag || "none",
-        },
-      };
-    } catch (e) {
-      const msg = String((e && e.message) || e || "error");
-      return {
-        state: {
-          loading: false,
-          loadingMore: false,
-          error: msg,
-          items: append ? st.items || [] : [],
-          hasMore: false,
-        },
-        toast: lang === "en" ? "Load failed" : "Error al cargar",
-        toastEn: "Load failed",
+        state: { failed: failed, v: Date.now() },
+        toast: lang === "en" ? "Could not load" : "No se pudo cargar",
       };
     }
   }
 
-  if (name === "open" || name === "refresh") {
-    const cat = SCREEN_CATS.find(function (c) {
-      return c.id === (st.category || "recientes");
-    }) || SCREEN_CATS[0];
-    // Si hay etiqueta activa, manda sobre categoría
-    if (st.tag && st.tag !== "none") {
-      const tg = SCREEN_TAGS.find(function (t) {
-        return t.id === st.tag;
-      });
-      if (tg) {
-        return loadAndPatch({
-          mode: "browse",
-          path: tg.path,
-          page: 1,
-          tag: tg.id,
-          category: st.category || "recientes",
-          append: false,
-        });
-      }
-    }
-    if (st.mode === "search" && st.query) {
-      return loadAndPatch({
-        mode: "search",
-        query: st.query,
-        page: 1,
-        append: false,
-      });
-    }
-    return loadAndPatch({
-      mode: "browse",
-      path: cat.path,
-      page: 1,
-      category: cat.id,
-      tag: st.tag || "none",
-      append: false,
-    });
+  if (name === "tab") {
+    const tab = SCR_TABS.some(function (t) {
+      return t.id === value;
+    })
+      ? value
+      : "inicio";
+    // salir de vista de etiqueta al cambiar pestaña
+    return { state: { tab: tab, tagView: null } };
   }
 
-  if (name === "search") {
-    const q = quitarEspacios(
-      value != null ? value : inputs.q != null ? inputs.q : st.query
-    );
-    if (!q) {
-      return {
-        toast: lang === "en" ? "Type something to search" : "Escribe algo para buscar",
-        toastEn: "Type something to search",
-      };
-    }
-    return loadAndPatch({
-      mode: "search",
-      query: q,
-      page: 1,
-      tag: "none",
-      append: false,
-    });
-  }
-
-  if (name === "filterCat") {
-    const id = String(value != null ? value : inputs.cat || "recientes");
-    const cat = SCREEN_CATS.find(function (c) {
-      return c.id === id;
-    }) || SCREEN_CATS[0];
-    return loadAndPatch({
-      mode: "browse",
-      path: cat.path,
-      page: 1,
-      category: cat.id,
-      tag: "none",
-      query: "",
-      append: false,
-    });
-  }
-
-  if (name === "filterTag") {
-    const id = String(value != null ? value : inputs.tag || "none");
-    if (id === "none") {
-      const cat = SCREEN_CATS.find(function (c) {
-        return c.id === (st.category || "recientes");
-      }) || SCREEN_CATS[0];
-      return loadAndPatch({
-        mode: "browse",
-        path: cat.path,
-        page: 1,
-        tag: "none",
-        category: cat.id,
-        append: false,
-      });
-    }
-    const tg = SCREEN_TAGS.find(function (t) {
+  if (name === "openTag") {
+    const id = String(arg || value || "");
+    const tg = SCR_TAGS.find(function (t) {
       return t.id === id;
     });
     if (!tg) {
       return { toast: lang === "en" ? "Unknown tag" : "Etiqueta desconocida" };
     }
-    return loadAndPatch({
-      mode: "browse",
-      path: tg.path,
-      page: 1,
-      tag: tg.id,
-      append: false,
-    });
+    const key = "tag:" + id;
+    try {
+      await scrEnsure(key, false);
+      return { state: { tagView: id, tab: "etiquetas", failed: Object.assign({}, st.failed || {}, (function () {
+        const f = Object.assign({}, st.failed || {});
+        delete f[key];
+        return f;
+      })()) } };
+    } catch (err) {
+      return {
+        toast: lang === "en" ? "Could not load tag" : "No se pudo cargar la etiqueta",
+      };
+    }
+  }
+
+  if (name === "backTag") {
+    return { state: { tagView: null, tab: "etiquetas" } };
+  }
+
+  if (name === "retry") {
+    const key = currentKey;
+    scrMemo.delete(key);
+    const failed = Object.assign({}, st.failed || {});
+    delete failed[key];
+    try {
+      await scrEnsure(key, true);
+      return { state: { failed: failed, v: Date.now() } };
+    } catch (err) {
+      failed[key] = true;
+      return {
+        state: { failed: failed },
+        toast: lang === "en" ? "Retry failed" : "Falló al reintentar",
+      };
+    }
   }
 
   if (name === "more") {
-    if (!st.hasMore || st.loadingMore) return null;
-    const next = (st.page || 1) + 1;
-    return loadAndPatch({
-      mode: st.mode || "browse",
-      path: st.path || "/",
-      query: st.query || "",
-      page: next,
-      append: true,
-      category: st.category,
-      tag: st.tag,
-    });
+    const key = currentKey;
+    const data = scrMemo.get(key);
+    if (!data || !data.hasMore || !data.path) return null;
+    const next = (data.page || 1) + 1;
+    try {
+      const extra = await scrFetchPath(data.path, next);
+      const seen = {};
+      const merged = [];
+      const prev = data.items || [];
+      for (let i = 0; i < prev.length; i++) {
+        if (seen[prev[i].id]) continue;
+        seen[prev[i].id] = 1;
+        merged.push(prev[i]);
+      }
+      for (let i = 0; i < extra.length; i++) {
+        if (seen[extra[i].id]) continue;
+        seen[extra[i].id] = 1;
+        merged.push(extra[i]);
+      }
+      data.items = merged;
+      data.page = next;
+      data.hasMore = extra.length >= 8;
+      scrMemo.set(key, data);
+      return { state: { v: Date.now(), loadingMore: false } };
+    } catch (err) {
+      return {
+        toast: lang === "en" ? "Could not load more" : "No se pudo cargar más",
+      };
+    }
   }
 
   return null;
