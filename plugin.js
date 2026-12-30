@@ -1,7 +1,7 @@
 /// <reference path="./kino.d.ts" />
 
 /**
- * HispaJAV for Kino v1.0.3
+ * HispaJAV for Kino v1.0.4
  * JAV subtitulado al español — https://hispajav.com/
  *
  * v1.0.2: quita fila “Sin censura” vacía (deja LTX); VOE elige HLS real y
@@ -1173,9 +1173,9 @@ function screenBuildBody(state, lang) {
       type: "Column",
       gap: 12,
       children: [
-        { type: "Skeleton", variant: "card" },
-        { type: "Skeleton", variant: "card" },
-        { type: "Skeleton", variant: "card" },
+        { type: "Skeleton", shape: "card" },
+        { type: "Skeleton", shape: "card" },
+        { type: "Skeleton", shape: "card" },
       ],
     });
   } else if (state.error && !(state.items && state.items.length)) {

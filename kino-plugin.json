@@ -1,7 +1,7 @@
 {
   "id": "hispajav",
   "name": "HispaJAV",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "apiVersion": 20,
   "entry": "plugin.js",
   "description": "JAV subtitulado al español (hispajav.com, +18). Pantalla con categorías, etiquetas y búsqueda; VOE/Filemoon.",
@@ -116,10 +116,10 @@
     }
   ],
   "screen": {
-    "label": "HispaJAV",
-    "labelEn": "HispaJAV",
+    "label": "Catálogo",
+    "labelEn": "Catalog",
     "icon": "movie",
-    "menuOpens": "both",
+    "menuOpens": "screen",
     "opensFrom": [
       "menu",
       "settings"
